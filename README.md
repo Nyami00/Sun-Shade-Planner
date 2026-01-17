@@ -3,10 +3,8 @@
 新築予定地の日当たりを夏至・冬至でシミュレーションするツールです。
 
 ## デモ
-
-GitHub Pagesで公開後、以下のURLでアクセスできます：
 ```
-https://[あなたのユーザー名].github.io/[リポジトリ名]/
+https://Nyami00.github.io/Sun-Shade-Planner/
 ```
 
 ## 機能
@@ -19,16 +17,6 @@ https://[あなたのユーザー名].github.io/[リポジトリ名]/
 - 🗺️ 平面図（上から見た図）と断面図を表示
 
 ## 使い方
-
-### GitHub Pagesで公開する手順
-
-1. このリポジトリをフォークまたは新規作成
-2. `index.html` をリポジトリのルートに配置
-3. リポジトリの Settings → Pages へ移動
-4. Source で「Deploy from a branch」を選択
-5. Branch で「main」（または「master」）と「/ (root)」を選択
-6. Save をクリック
-7. 数分後、公開URLが表示されます
 
 ### ローカルで実行
 
