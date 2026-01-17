@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>日照シミュレーター</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useMemo } = React;
+
+    function SunlightSimulator() {
+      const [latitude, setLatitude] = useState(43.1137798);
+      const [longitude, setLongitude] = useState(141.3525234);
+      const [frontBuildingDistance, setFrontBuildingDistance] = useState(10);
+      const [frontBuildingWidth, setFrontBuildingWidth] = useState(15);
+      const [frontBuildingHeight, setFrontBuildingHeight] = useState(12);
+      const [newBuildingWidth, setNewBuildingWidth] = useState(8);
+      const [newBuildingDepth, setNewBuildingDepth] = useState(10);
+      const [newBuildingHeight, setNewBuildingHeight] = useState(3);
+      const [selectedHour, setSelectedHour] = useState(12);
+
+      // 太陽位置の計算
+      const calculateSunPosition = (lat, dayOfYear, hour) => {
+        const declination = 23.45 * Math.sin((2 * Math.PI / 365) * (dayOfYear - 81));
+        const declinationRad = declination * Math.PI / 180;
+        const latRad = lat * Math.PI / 180;
+        
+        const hourAngle = (hour - 12) * 15;
+        const hourAngleRad = hourAngle * Math.PI / 180;
+        
+        const altitude = Math.asin(
+          Math.sin(latRad) * Math.sin(declinationRad) +
+          Math.cos(latRad) * Math.cos(declinationRad) * Math.cos(hourAngleRad)
+        ) * 180 / Math.PI;
+        
+        const azimuthRad = Math.atan2(
+          Math.sin(hourAngleRad),
+          Math.cos(hourAngleRad) * Math.sin(latRad) - Math.tan(declinationRad) * Math.cos(latRad)
+        );
+        const azimuth = (azimuthRad * 180 / Math.PI + 180) % 360;
+        
+        return { altitude: Math.max(0, altitude), azimuth };
+      };
+
+      // 日影の長さを計算
+      const calculateShadowLength = (buildingHeight, sunAltitude) => {
+        if (sunAltitude <= 0) return Infinity;
+        return buildingHeight / Math.tan(sunAltitude * Math.PI / 180);
+      };
+
+      const summerSolstice = 172;
+      const winterSolstice = 355;
+
+      const summerSun = useMemo(() => 
+        calculateSunPosition(latitude, summerSolstice, selectedHour), 
+        [latitude, selectedHour]
+      );
+      
+      const winterSun = useMemo(() => 
+        calculateSunPosition(latitude, winterSolstice, selectedHour), 
+        [latitude, selectedHour]
+      );
+
+      const summerShadow = calculateShadowLength(frontBuildingHeight, summerSun.altitude);
+      const winterShadow = calculateShadowLength(frontBuildingHeight, winterSun.altitude);
+
+      // 新築建物が日影に入るかチェック（影は太陽と反対方向に伸びる）
+      const checkSunlight = (shadowLength, azimuth, altitude) => {
+        if (altitude <= 0) return false;
+        if (shadowLength === Infinity) return false;
+        
+        // 太陽と反対方向に影が伸びる
+        // azimuthは北を0°として時計回り、180°が南
+        // 影は太陽と180°反対方向に伸びる
+        const shadowAzimuth = (azimuth + 180) % 360;
+        const shadowAzimuthRad = shadowAzimuth * Math.PI / 180;
+        
+        // 影の北方向成分（北がマイナスY方向）
+        const shadowNorthComponent = shadowLength * Math.cos(shadowAzimuthRad);
+        
+        // 影が北方向（新築建物方向）に伸びて、距離より長い場合は日影
+        return shadowNorthComponent < frontBuildingDistance;
+      };
+
+      const summerSunlit = summerSun.altitude > 0 && checkSunlight(summerShadow, summerSun.azimuth, summerSun.altitude);
+      const winterSunlit = winterSun.altitude > 0 && checkSunlight(winterShadow, winterSun.azimuth, winterSun.altitude);
+
+      // 平面図（上から見た図）
+      const renderTopView = (season, sunData, shadowLength) => {
+        const seasonLabel = season === 'summer' ? '夏至 (6/21)' : '冬至 (12/21)';
+        const bgColor = season === 'summer' ? 'bg-amber-50' : 'bg-slate-100';
+        
+        const svgWidth = 300;
+        const svgHeight = 260;
+        const scale = 5;
+        const centerX = svgWidth / 2;
+        const centerY = svgHeight / 2 + 10;
+        
+        const newBuildingX = centerX - (newBuildingWidth * scale) / 2;
+        const newBuildingY = centerY - 50;
+        
+        const frontBuildingX = centerX - (frontBuildingWidth * scale) / 2;
+        const frontBuildingY = newBuildingY + newBuildingDepth * scale + frontBuildingDistance * scale;
+        
+        // 影は太陽と反対方向に伸びる
+        const shadowAzimuth = (sunData.azimuth + 180) % 360;
+        const shadowAzimuthRad = shadowAzimuth * Math.PI / 180;
+        const cappedShadow = Math.min(shadowLength, 50);
+        // SVG座標系：Xは右が正、Yは下が正
+        // 北が上（Y負方向）、南が下（Y正方向）
+        const shadowX = cappedShadow * Math.sin(shadowAzimuthRad) * scale;
+        const shadowY = -cappedShadow * Math.cos(shadowAzimuthRad) * scale;
+        
+        const isSunUp = sunData.altitude > 0;
+        
+        return (
+          <div className={`${bgColor} rounded-xl p-3 shadow-lg`}>
+            <h4 className="text-sm font-bold text-gray-700 mb-2 text-center">{seasonLabel} - 平面図</h4>
+            <svg width={svgWidth} height={svgHeight} className="bg-white rounded-lg mx-auto block">
+              <text x={centerX} y="16" textAnchor="middle" fontSize="12" fontWeight="bold" fill="#333">N</text>
+              <text x={centerX} y={svgHeight - 6} textAnchor="middle" fontSize="12" fontWeight="bold" fill="#333">S</text>
+              <text x="10" y={centerY} textAnchor="middle" fontSize="12" fontWeight="bold" fill="#333">W</text>
+              <text x={svgWidth - 10} y={centerY} textAnchor="middle" fontSize="12" fontWeight="bold" fill="#333">E</text>
+              
+              {/* 日影（前面建物から太陽と反対方向に伸びる） */}
+              {isSunUp && shadowLength < 100 && (
+                <polygon
+                  points={`
+                    ${frontBuildingX},${frontBuildingY}
+                    ${frontBuildingX + frontBuildingWidth * scale},${frontBuildingY}
+                    ${frontBuildingX + frontBuildingWidth * scale + shadowX},${frontBuildingY + shadowY}
+                    ${frontBuildingX + shadowX},${frontBuildingY + shadowY}
+                  `}
+                  fill="rgba(50,50,50,0.3)"
+                />
+              )}
+              
+              {/* 新築予定建物（北側） */}
+              <rect
+                x={newBuildingX}
+                y={newBuildingY}
+                width={newBuildingWidth * scale}
+                height={newBuildingDepth * scale}
+                fill="#4CAF50"
+                stroke="#2E7D32"
+                strokeWidth="2"
+                strokeDasharray="4,2"
+              />
+              <text
+                x={centerX}
+                y={newBuildingY + newBuildingDepth * scale / 2 + 4}
+                textAnchor="middle"
+                fontSize="10"
+                fill="white"
+                fontWeight="bold"
+              >
+                新築予定
+              </text>
+              
+              {/* 前面建物（南側） */}
+              <rect
+                x={frontBuildingX}
+                y={frontBuildingY}
+                width={frontBuildingWidth * scale}
+                height={18}
+                fill="#607D8B"
+                stroke="#455A64"
+                strokeWidth="2"
+              />
+              <text
+                x={centerX}
+                y={frontBuildingY + 13}
+                textAnchor="middle"
+                fontSize="9"
+                fill="white"
+              >
+                前面建物
+              </text>
+              
+              {/* 距離表示 */}
+              <line
+                x1={newBuildingX - 12}
+                y1={newBuildingY + newBuildingDepth * scale}
+                x2={newBuildingX - 12}
+                y2={frontBuildingY}
+                stroke="#666"
+                strokeWidth="1"
+              />
+              <line x1={newBuildingX - 17} y1={newBuildingY + newBuildingDepth * scale} x2={newBuildingX - 7} y2={newBuildingY + newBuildingDepth * scale} stroke="#666" />
+              <line x1={newBuildingX - 17} y1={frontBuildingY} x2={newBuildingX - 7} y2={frontBuildingY} stroke="#666" />
+              <text
+                x={newBuildingX - 22}
+                y={(newBuildingY + newBuildingDepth * scale + frontBuildingY) / 2}
+                textAnchor="middle"
+                fontSize="9"
+                fill="#333"
+                transform={`rotate(-90, ${newBuildingX - 22}, ${(newBuildingY + newBuildingDepth * scale + frontBuildingY) / 2})`}
+              >
+                {frontBuildingDistance}m
+              </text>
+              
+              {/* 太陽の方向（南側から照らす） */}
+              {isSunUp && (
+                <g>
+                  <line
+                    x1={centerX + Math.sin(sunData.azimuth * Math.PI / 180) * 100}
+                    y1={centerY - Math.cos(sunData.azimuth * Math.PI / 180) * 100}
+                    x2={centerX + Math.sin(sunData.azimuth * Math.PI / 180) * 65}
+                    y2={centerY - Math.cos(sunData.azimuth * Math.PI / 180) * 65}
+                    stroke={season === 'summer' ? '#FF9800' : '#FFC107'}
+                    strokeWidth="3"
+                  />
+                  <circle
+                    cx={centerX + Math.sin(sunData.azimuth * Math.PI / 180) * 100}
+                    cy={centerY - Math.cos(sunData.azimuth * Math.PI / 180) * 100}
+                    r="12"
+                    fill={season === 'summer' ? '#FF9800' : '#FFC107'}
+                  />
+                  <text
+                    x={centerX + Math.sin(sunData.azimuth * Math.PI / 180) * 100}
+                    y={centerY - Math.cos(sunData.azimuth * Math.PI / 180) * 100 + 4}
+                    textAnchor="middle"
+                    fontSize="10"
+                    fill="white"
+                  >
+                    ☀
+                  </text>
+                </g>
+              )}
+            </svg>
+            <div className="mt-2 text-center text-xs text-gray-600">
+              方位角: {sunData.altitude > 0 ? `${sunData.azimuth.toFixed(1)}°` : '-'}
+            </div>
+          </div>
+        );
+      };
+
+      // 断面図
+      const renderCrossSection = (season, sunData, shadowLength, isSunlit) => {
+        const seasonLabel = season === 'summer' ? '夏至 (6/21)' : '冬至 (12/21)';
+        const bgGradient = season === 'summer' ? 'from-orange-100 to-yellow-50' : 'from-blue-100 to-slate-50';
+        const sunColor = season === 'summer' ? '#FFA500' : '#FFD700';
+        
+        const svgWidth = 300;
+        const svgHeight = 220;
+        const groundY = 180;
+        
+        // スケールを動的に計算
+        const totalWidth = frontBuildingDistance + 30;
+        const availableWidth = svgWidth - 100;
+        const scale = Math.min(6, availableWidth / totalWidth);
+        
+        // 断面図：左が北、右が南
+        // 新築建物は左（北側）、前面建物は右（南側）
+        const newBuildingX = 40;
+        const newBuildingW = 35;
+        const gapStart = newBuildingX + newBuildingW;
+        const gapWidth = frontBuildingDistance * scale;
+        const frontBuildingX = gapStart + gapWidth;
+        const frontBuildingW = 45;
+        
+        // 影は前面建物の北側の角から左（北方向）に伸びる
+        const shadowEndX = frontBuildingX - Math.min(shadowLength * scale, frontBuildingX - 10);
+        
+        const isSunUp = sunData.altitude > 0;
+        
+        return (
+          <div className={`bg-gradient-to-b ${bgGradient} rounded-xl p-3 shadow-lg`}>
+            <h4 className="text-sm font-bold text-gray-700 mb-2 text-center">{seasonLabel} - 断面図（北←　→南）</h4>
+            <svg width={svgWidth} height={svgHeight} className="bg-white/50 rounded-lg mx-auto block">
+              <defs>
+                <linearGradient id={`sky-${season}`} x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor={season === 'summer' ? '#87CEEB' : '#B0C4DE'} />
+                  <stop offset="100%" stopColor={season === 'summer' ? '#E0F4FF' : '#E8EEF4'} />
+                </linearGradient>
+              </defs>
+              <rect x="0" y="0" width={svgWidth} height={groundY} fill={`url(#sky-${season})`} />
+              
+              <rect x="0" y={groundY} width={svgWidth} height={40} fill="#8B7355" />
+              <rect x="0" y={groundY} width={svgWidth} height={3} fill="#6B8E23" />
+              
+              <text x="12" y={groundY - 5} fontSize="9" fill="#666">北</text>
+              <text x={svgWidth - 18} y={groundY - 5} fontSize="9" fill="#666">南</text>
+              
+              {/* 太陽（南東〜南西、右上に表示） */}
+              {isSunUp && (
+                <g>
+                  <circle 
+                    cx={svgWidth - 35} 
+                    cy={25 + (90 - sunData.altitude) * 1.3} 
+                    r="16" 
+                    fill={sunColor}
+                    opacity="0.9"
+                  />
+                  {/* 太陽光線 */}
+                  <line
+                    x1={svgWidth - 35}
+                    y1={25 + (90 - sunData.altitude) * 1.3}
+                    x2={frontBuildingX}
+                    y2={groundY - frontBuildingHeight * scale}
+                    stroke={sunColor}
+                    strokeWidth="2"
+                    strokeDasharray="5,3"
+                    opacity="0.5"
+                  />
+                </g>
+              )}
+              
+              {/* 日影領域（前面建物の上端から北方向＝左に伸びる） */}
+              {isSunUp && (
+                <polygon
+                  points={`
+                    ${frontBuildingX},${groundY}
+                    ${frontBuildingX},${groundY - frontBuildingHeight * scale}
+                    ${Math.max(shadowEndX, 0)},${groundY}
+                  `}
+                  fill="rgba(50,50,50,0.25)"
+                />
+              )}
+              
+              {/* 前面建物（南側・右） */}
+              <rect
+                x={frontBuildingX}
+                y={groundY - frontBuildingHeight * scale}
+                width={frontBuildingW}
+                height={frontBuildingHeight * scale}
+                fill="#607D8B"
+                stroke="#455A64"
+                strokeWidth="2"
+              />
+              {[...Array(Math.min(Math.floor(frontBuildingHeight / 4), 3))].map((_, row) => (
+                [...Array(2)].map((_, col) => (
+                  <rect
+                    key={`window-${row}-${col}`}
+                    x={frontBuildingX + 6 + col * 20}
+                    y={groundY - frontBuildingHeight * scale + 8 + row * 20}
+                    width="12"
+                    height="10"
+                    fill="#B3E5FC"
+                    stroke="#455A64"
+                  />
+                ))
+              ))}
+              <text
+                x={frontBuildingX + frontBuildingW / 2}
+                y={groundY - frontBuildingHeight * scale - 5}
+                textAnchor="middle"
+                fontSize="8"
+                fill="#333"
+              >
+                前面建物
+              </text>
+              
+              {/* 新築予定建物（北側・左） */}
+              <rect
+                x={newBuildingX}
+                y={groundY - newBuildingHeight * scale}
+                width={newBuildingW}
+                height={newBuildingHeight * scale}
+                fill={isSunlit ? '#4CAF50' : '#9E9E9E'}
+                stroke={isSunlit ? '#2E7D32' : '#616161'}
+                strokeWidth="2"
+                strokeDasharray="4,2"
+              />
+              <text
+                x={newBuildingX + newBuildingW / 2}
+                y={groundY - newBuildingHeight * scale - 5}
+                textAnchor="middle"
+                fontSize="8"
+                fill="#333"
+              >
+                新築予定
+              </text>
+              
+              {/* 距離表示 */}
+              <line
+                x1={gapStart}
+                y1={groundY + 15}
+                x2={frontBuildingX}
+                y2={groundY + 15}
+                stroke="#333"
+                strokeWidth="1"
+              />
+              <line x1={gapStart} y1={groundY + 10} x2={gapStart} y2={groundY + 20} stroke="#333" />
+              <line x1={frontBuildingX} y1={groundY + 10} x2={frontBuildingX} y2={groundY + 20} stroke="#333" />
+              <text
+                x={(gapStart + frontBuildingX) / 2}
+                y={groundY + 28}
+                textAnchor="middle"
+                fontSize="10"
+                fill="#333"
+                fontWeight="bold"
+              >
+                {frontBuildingDistance}m
+              </text>
+              
+              {/* 高さ表示 */}
+              <line
+                x1={frontBuildingX + frontBuildingW + 8}
+                y1={groundY}
+                x2={frontBuildingX + frontBuildingW + 8}
+                y2={groundY - frontBuildingHeight * scale}
+                stroke="#333"
+                strokeWidth="1"
+              />
+              <text
+                x={frontBuildingX + frontBuildingW + 12}
+                y={groundY - frontBuildingHeight * scale / 2}
+                fontSize="9"
+                fill="#333"
+              >
+                {frontBuildingHeight}m
+              </text>
+            </svg>
+            <div className="mt-2 text-center text-xs text-gray-600">
+              太陽高度: {sunData.altitude > 0 ? `${sunData.altitude.toFixed(1)}°` : '日没'} | 
+              日影: {sunData.altitude > 0 ? (shadowLength > 100 ? '100m+' : `${shadowLength.toFixed(1)}m`) : '-'}
+            </div>
+          </div>
+        );
+      };
+
+      return (
+        <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-3">
+          <div className="max-w-5xl mx-auto">
+            <h1 className="text-2xl font-bold text-center text-gray-800 mb-2">
+              🏠 日照シミュレーター
+            </h1>
+            <p className="text-center text-gray-600 text-sm mb-4">
+              新築予定地（南面）の日当たりを夏至・冬至で確認
+            </p>
+            
+            {/* 入力フォーム */}
+            <div className="bg-white rounded-xl shadow-lg p-4 mb-4">
+              <div className="grid md:grid-cols-2 gap-4">
+                <div>
+                  <h2 className="text-md font-semibold text-gray-700 mb-3">📍 位置・時刻</h2>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">緯度</label>
+                      <input
+                        type="number"
+                        value={latitude}
+                        onChange={(e) => setLatitude(parseFloat(e.target.value) || 0)}
+                        step="0.0001"
+                        className="w-full px-2 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">経度</label>
+                      <input
+                        type="number"
+                        value={longitude}
+                        onChange={(e) => setLongitude(parseFloat(e.target.value) || 0)}
+                        step="0.0001"
+                        className="w-full px-2 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                  
+                  <div className="mt-3">
+                    <label className="block text-xs font-medium text-gray-600 mb-1">
+                      時刻: <span className="text-lg font-bold text-blue-600">{selectedHour}:00</span>
+                    </label>
+                    <input
+                      type="range"
+                      min="6"
+                      max="19"
+                      value={selectedHour}
+                      onChange={(e) => setSelectedHour(parseInt(e.target.value))}
+                      className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                    />
+                    <div className="flex justify-between text-xs text-gray-500 mt-1">
+                      <span>6時</span>
+                      <span>12時</span>
+                      <span>19時</span>
+                    </div>
+                  </div>
+                </div>
+                
+                <div>
+                  <h2 className="text-md font-semibold text-gray-700 mb-3">🏢 建物設定</h2>
+                  <div className="grid grid-cols-3 gap-2 mb-3">
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">前面距離(m)</label>
+                      <input
+                        type="number"
+                        value={frontBuildingDistance}
+                        onChange={(e) => setFrontBuildingDistance(parseFloat(e.target.value) || 0)}
+                        min="1"
+                        className="w-full px-2 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">前面幅(m)</label>
+                      <input
+                        type="number"
+                        value={frontBuildingWidth}
+                        onChange={(e) => setFrontBuildingWidth(parseFloat(e.target.value) || 0)}
+                        min="1"
+                        className="w-full px-2 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">前面高さ(m)</label>
+                      <input
+                        type="number"
+                        value={frontBuildingHeight}
+                        onChange={(e) => setFrontBuildingHeight(parseFloat(e.target.value) || 0)}
+                        min="1"
+                        className="w-full px-2 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">新築幅(m)</label>
+                      <input
+                        type="number"
+                        value={newBuildingWidth}
+                        onChange={(e) => setNewBuildingWidth(parseFloat(e.target.value) || 0)}
+                        min="1"
+                        className="w-full px-2 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">新築奥行(m)</label>
+                      <input
+                        type="number"
+                        value={newBuildingDepth}
+                        onChange={(e) => setNewBuildingDepth(parseFloat(e.target.value) || 0)}
+                        min="1"
+                        className="w-full px-2 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">新築高さ(m)</label>
+                      <input
+                        type="number"
+                        value={newBuildingHeight}
+                        onChange={(e) => setNewBuildingHeight(parseFloat(e.target.value) || 0)}
+                        min="1"
+                        className="w-full px-2 py-1.5 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            {/* 結果表示 */}
+            <div className="grid md:grid-cols-2 gap-4 mb-4">
+              <div className="space-y-3">
+                <div className={`text-center py-2 rounded-lg font-bold ${
+                  summerSun.altitude <= 0 ? 'bg-gray-300 text-gray-600' :
+                  summerSunlit ? 'bg-green-500 text-white' : 'bg-red-500 text-white'
+                }`}>
+                  夏至: {summerSun.altitude <= 0 ? '🌙 日没' : summerSunlit ? '☀️ 日当たり良好' : '🏢 日影あり'}
+                </div>
+                {renderTopView('summer', summerSun, summerShadow)}
+                {renderCrossSection('summer', summerSun, summerShadow, summerSunlit)}
+              </div>
+              
+              <div className="space-y-3">
+                <div className={`text-center py-2 rounded-lg font-bold ${
+                  winterSun.altitude <= 0 ? 'bg-gray-300 text-gray-600' :
+                  winterSunlit ? 'bg-green-500 text-white' : 'bg-red-500 text-white'
+                }`}>
+                  冬至: {winterSun.altitude <= 0 ? '🌙 日没' : winterSunlit ? '☀️ 日当たり良好' : '🏢 日影あり'}
+                </div>
+                {renderTopView('winter', winterSun, winterShadow)}
+                {renderCrossSection('winter', winterSun, winterShadow, winterSunlit)}
+              </div>
+            </div>
+            
+            {/* 詳細情報 */}
+            <div className="bg-white rounded-xl shadow-lg p-4">
+              <h2 className="text-md font-semibold text-gray-700 mb-3">📊 詳細データ</h2>
+              <div className="grid md:grid-cols-2 gap-4">
+                <div className="bg-orange-50 rounded-lg p-3">
+                  <h3 className="font-bold text-orange-800 mb-2">夏至 (6月21日) {selectedHour}:00</h3>
+                  <div className="grid grid-cols-2 gap-2 text-sm">
+                    <div>太陽高度: <span className="font-bold">{summerSun.altitude.toFixed(1)}°</span></div>
+                    <div>方位角: <span className="font-bold">{summerSun.azimuth.toFixed(1)}°</span></div>
+                    <div>日影長さ: <span className="font-bold">
+                      {summerSun.altitude <= 0 ? '-' : summerShadow > 100 ? '100m+' : `${summerShadow.toFixed(1)}m`}
+                    </span></div>
+                    <div>判定: <span className={`font-bold ${summerSunlit ? 'text-green-600' : 'text-red-600'}`}>
+                      {summerSun.altitude <= 0 ? '日没' : summerSunlit ? '日当たり◎' : '日影あり'}
+                    </span></div>
+                  </div>
+                </div>
+                <div className="bg-blue-50 rounded-lg p-3">
+                  <h3 className="font-bold text-blue-800 mb-2">冬至 (12月21日) {selectedHour}:00</h3>
+                  <div className="grid grid-cols-2 gap-2 text-sm">
+                    <div>太陽高度: <span className="font-bold">{winterSun.altitude.toFixed(1)}°</span></div>
+                    <div>方位角: <span className="font-bold">{winterSun.azimuth.toFixed(1)}°</span></div>
+                    <div>日影長さ: <span className="font-bold">
+                      {winterSun.altitude <= 0 ? '-' : winterShadow > 100 ? '100m+' : `${winterShadow.toFixed(1)}m`}
+                    </span></div>
+                    <div>判定: <span className={`font-bold ${winterSunlit ? 'text-green-600' : 'text-red-600'}`}>
+                      {winterSun.altitude <= 0 ? '日没' : winterSunlit ? '日当たり◎' : '日影あり'}
+                    </span></div>
+                  </div>
+                </div>
+              </div>
+              
+              <div className="mt-3 p-3 bg-blue-50 rounded-lg text-sm text-blue-800">
+                <strong>💡 ヒント:</strong> 札幌（緯度43°）では、冬至の正午の太陽高度は約24°と非常に低くなります。
+                冬の日当たりを確保するには、前面建物との十分な距離が必要です。
+              </div>
+            </div>
+            
+            <div className="mt-4 text-center text-xs text-gray-500">
+              © 2025 日照シミュレーター | GitHub Pagesで公開可能
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<SunlightSimulator />);
+  </script>
+</body>
+</html>
